@@ -1,4 +1,8 @@
-const serverlessExpress = require('@codegenie/serverless-express');
-const app = require('./app');
+import serverlessExpress from '@vendia/serverless-express';
+import app from './app.js';
 
-exports.handler = serverlessExpress({ app });
+const serverlessHandler = serverlessExpress({ app });
+
+export const handler = async (event, context) => {
+  return serverlessHandler(event, context);
+};
