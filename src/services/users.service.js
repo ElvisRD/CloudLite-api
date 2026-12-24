@@ -8,13 +8,8 @@ import {
 } from "@aws-sdk/lib-dynamodb";
 import { docClient } from "../db.js";
 import { fail } from "../errors.js";
-import {
-  validateCreateBody,
-  validateEmail,
-  validateId,
-  validateUpdateBody,
-} from "../validators/users.validator.js";
 
+const TABLE_NAME = "User";
 const pkFor = (id) => `USER#${id}`;
 const SK = "PROFILE";
 
@@ -23,7 +18,7 @@ const toItem = (user) => ({ PK: pkFor(user.id), SK, ...user });
 const findByEmail = async (email) => {
   const result = await docClient.send(
     new QueryCommand({
-      TableName: "Users",
+      TableName: TABLE_NAME,
       IndexName: "GSI1",
       KeyConditionExpression: "email = :email",
       ExpressionAttributeValues: { ":email": email },
@@ -35,8 +30,8 @@ const findByEmail = async (email) => {
 };
 
 export const createUser = async (data) => {
-  const user = toItem(validateCreateBody(data));
-  const existing = await docClient.send(new GetCommand({ TableName: "Users", Key: { PK: user.PK, SK: user.SK } }));
+  const user = toItem(data);
+  const existing = await docClient.send(new GetCommand({ TableName: TABLE_NAME, Key: { PK: user.PK, SK: user.SK } }));
 
   if (existing.Item) throw fail(409, "Already exists");
 
@@ -44,7 +39,7 @@ export const createUser = async (data) => {
 
   await docClient.send(
     new PutCommand({
-      TableName: "Users",
+      TableName: TABLE_NAME,
       Item: user,
       ConditionExpression: "attribute_not_exists(PK) AND attribute_not_exists(SK)",
     })
@@ -53,36 +48,31 @@ export const createUser = async (data) => {
 };
 
 export const listUsers = async () => {
-  const result = await docClient.send(new ScanCommand({ TableName: "Users" }));
+  const result = await docClient.send(new ScanCommand({ TableName: TABLE_NAME }));
   return result.Items ?? [];
 };
 
 export const getUser = async (id) => {
-  const validId = validateId(id);
-  const result = await docClient.send(new GetCommand({ TableName: "Users", Key: { PK: pkFor(validId), SK } }));
+  const result = await docClient.send(new GetCommand({ TableName: TABLE_NAME, Key: { PK: pkFor(id), SK } }));
 
   if (!result.Item) throw fail(404, "Not found");
   return result.Item;
 };
 
 export const findUsersByEmail = async (email) => {
-  const validEmail = validateEmail(email);
   const result = await docClient.send(
     new QueryCommand({
-      TableName: "Users",
+      TableName: TABLE_NAME,
       IndexName: "GSI1",
       KeyConditionExpression: "email = :email",
-      ExpressionAttributeValues: { ":email": validEmail },
+      ExpressionAttributeValues: { ":email": email },
     })
   );
   return result.Items ?? [];
 };
 
-export const updateUser = async (id, data) => {
-  const validId = validateId(id);
-  const updates = validateUpdateBody(data);
-
-  const current = await docClient.send(new GetCommand({ TableName: "Users", Key: { PK: pkFor(validId), SK } }));
+export const updateUser = async (id, updates) => {
+  const current = await docClient.send(new GetCommand({ TableName: TABLE_NAME, Key: { PK: pkFor(id), SK } }));
 
   if (!current.Item) throw fail(404, "Not found");
   
@@ -101,8 +91,8 @@ export const updateUser = async (id, data) => {
 
   const result = await docClient.send(
     new UpdateCommand({
-      TableName: "Users",
-      Key: { PK: pkFor(validId), SK },
+      TableName: TABLE_NAME,
+      Key: { PK: pkFor(id), SK },
       UpdateExpression: `SET ${sets.join(", ")}`,
       ConditionExpression: "attribute_exists(PK) AND attribute_exists(SK)",
       ExpressionAttributeNames: names,
@@ -114,11 +104,10 @@ export const updateUser = async (id, data) => {
 };
 
 export const deleteUser = async (id) => {
-  const validId = validateId(id);
-  const existing = await docClient.send(new GetCommand({ TableName: "Users", Key: { PK: pkFor(validId), SK } }));
+  const existing = await docClient.send(new GetCommand({ TableName: TABLE_NAME, Key: { PK: pkFor(id), SK } }));
 
   if (!existing.Item) throw fail(404, "Not found");
   
-  await docClient.send(new DeleteCommand({ TableName: "Users", Key: { PK: pkFor(validId), SK } }));
-  return validId;
+  await docClient.send(new DeleteCommand({ TableName: TABLE_NAME, Key: { PK: pkFor(id), SK } }));
+  return id;
 };

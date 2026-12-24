@@ -4,10 +4,10 @@ import * as coreDataController from "../controllers/coreData.controller.js";
 
 const router = Router();
 
-router.post("/", asyncHandler(coreDataController.createUser));
-router.get("/", asyncHandler(coreDataController.listUsers));
-router.get("/:id", asyncHandler(coreDataController.getUser));
-router.patch("/:id", asyncHandler(coreDataController.updateUser));
-router.delete("/:id", asyncHandler(coreDataController.deleteUser));
+router.post("/", asyncHandler(coreDataController.createData));
+router.get("/", asyncHandler(coreDataController.listData));
+router.get("/:id", asyncHandler(coreDataController.getData));
+router.patch("/:id", asyncHandler(coreDataController.updateData));
+router.delete("/:id", asyncHandler(coreDataController.deleteData));
 
 export default router;

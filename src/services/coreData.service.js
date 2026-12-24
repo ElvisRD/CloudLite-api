@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import {
   DeleteCommand,
   GetCommand,
@@ -8,73 +7,26 @@ import {
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
 import { docClient } from "../db.js";
-import { fail } from "../errors.js";
+import { fail, parseOrFail } from "../errors.js";
+import {
+  DEFAULT_ENTITY,
+  createDataSchema,
+  entityTypeSchema,
+  ownerIdSchema,
+  updateDataSchema,
+} from "../schemas/coreData.schema.js";
+import { idSchema } from "../schemas/common.schema.js";
 
 const TABLE_NAME = "CoreData";
 const SK_META = "META";
-const DEFAULT_ENTITY = "DATA";
-const RESERVED_FIELDS = new Set(["PK", "SK", "GSI1PK", "GSI1SK", "createdAt", "updatedAt"]);
 
-const isPlainObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-const isValidId = (id) => typeof id === "string" && /^[A-Za-z0-9._-]{1,128}$/.test(id);
-const isValidText = (value) => typeof value === "string" && value.trim().length > 0 && value.length <= 128;
-
-const normalizePrefix = (entityType) => {
-  if (!isValidText(entityType)) throw fail(400, "Invalid entityType");
-  return entityType.trim().toUpperCase();
-};
-
-const validateId = (id) => {
-  if (!isValidId(id)) throw fail(400, "Invalid id");
-  return id;
-};
-
-const pkFor = (entityType, id) => `${normalizePrefix(entityType)}#${id}`;
+const pkFor = (entityType, id) => `${entityType}#${id}`;
 const skForMeta = () => SK_META;
-const gsi1PkForOwner = (ownerId) => {
-  if (!isValidText(ownerId)) throw fail(400, "Invalid ownerId");
-  return `OWNER#${ownerId.trim()}`;
-};
+const gsi1PkForOwner = (ownerId) => `OWNER#${ownerId}`;
 const gsi1SkFor = (entityType, id) => pkFor(entityType, id);
 
-const validateCreateBody = (body) => {
-  if (!isPlainObject(body)) throw fail(400, "Invalid body");
-
-  const { entityType = DEFAULT_ENTITY, ownerId, id = crypto.randomUUID(), ...rest } = body;
-  validateId(id);
-  gsi1PkForOwner(ownerId);
-  const entity = normalizePrefix(entityType);
-
-  for (const key of Object.keys(rest)) {
-    if (RESERVED_FIELDS.has(key)) throw fail(400, "Invalid field");
-  }
-
-  return {
-    entity,
-    ownerId: ownerId.trim(),
-    id,
-    attributes: rest,
-  };
-};
-
-const validateUpdateBody = (body) => {
-  if (!isPlainObject(body)) throw fail(400, "Invalid body");
-
-  const keys = Object.keys(body);
-  if (keys.length === 0) throw fail(400, "Empty body");
-
-  for (const key of keys) {
-    if (RESERVED_FIELDS.has(key) || key === "entityType" || key === "id") {
-      throw fail(400, "Invalid field");
-    }
-  }
-  if (body.ownerId !== undefined) gsi1PkForOwner(body.ownerId);
-
-  return body;
-};
-
 export const createData = async (body) => {
-  const { entity, ownerId, id, attributes } = validateCreateBody(body);
+  const { entity, ownerId, id, attributes } = parseOrFail(createDataSchema, body);
   const now = new Date().toISOString();
 
   const item = {
@@ -106,11 +58,12 @@ export const listData = async () => {
 };
 
 export const getData = async (id, entityType = DEFAULT_ENTITY) => {
-  const validId = validateId(id);
+  const validId = parseOrFail(idSchema, id);
+  const entity = parseOrFail(entityTypeSchema, entityType);
   const result = await docClient.send(
     new GetCommand({
       TableName: TABLE_NAME,
-      Key: { PK: pkFor(entityType, validId), SK: skForMeta() },
+      Key: { PK: pkFor(entity, validId), SK: skForMeta() },
     })
   );
 
@@ -119,26 +72,28 @@ export const getData = async (id, entityType = DEFAULT_ENTITY) => {
 };
 
 export const queryByOwner = async (ownerId) => {
+  const owner = parseOrFail(ownerIdSchema, ownerId);
   const result = await docClient.send(
     new QueryCommand({
       TableName: TABLE_NAME,
       IndexName: "GSI1",
       KeyConditionExpression: "GSI1PK = :gsi1pk",
-      ExpressionAttributeValues: { ":gsi1pk": gsi1PkForOwner(ownerId) },
+      ExpressionAttributeValues: { ":gsi1pk": gsi1PkForOwner(owner) },
     })
   );
   return result.Items ?? [];
 };
 
 export const queryByOwnerAndEntity = async (ownerId, entityType) => {
-  const entity = normalizePrefix(entityType);
+  const owner = parseOrFail(ownerIdSchema, ownerId);
+  const entity = parseOrFail(entityTypeSchema, entityType);
   const result = await docClient.send(
     new QueryCommand({
       TableName: TABLE_NAME,
       IndexName: "GSI1",
       KeyConditionExpression: "GSI1PK = :gsi1pk AND begins_with(GSI1SK, :prefix)",
       ExpressionAttributeValues: {
-        ":gsi1pk": gsi1PkForOwner(ownerId),
+        ":gsi1pk": gsi1PkForOwner(owner),
         ":prefix": `${entity}#`,
       },
     })
@@ -147,9 +102,10 @@ export const queryByOwnerAndEntity = async (ownerId, entityType) => {
 };
 
 export const updateData = async (id, body, entityType = DEFAULT_ENTITY) => {
-  const validId = validateId(id);
-  const updates = validateUpdateBody(body);
-  const key = { PK: pkFor(entityType, validId), SK: skForMeta() };
+  const validId = parseOrFail(idSchema, id);
+  const entity = parseOrFail(entityTypeSchema, entityType);
+  const updates = parseOrFail(updateDataSchema, body);
+  const key = { PK: pkFor(entity, validId), SK: skForMeta() };
 
   const current = await docClient.send(new GetCommand({ TableName: TABLE_NAME, Key: key }));
   if (!current.Item) throw fail(404, "Not found");
@@ -162,7 +118,7 @@ export const updateData = async (id, body, entityType = DEFAULT_ENTITY) => {
     const name = `#${attr}`;
     const placeholder = `:${attr}`;
     names[name] = attr;
-    values[placeholder] = attr === "ownerId" ? value.trim() : value;
+    values[placeholder] = value;
     sets.push(`${name} = ${placeholder}`);
 
     if (attr === "ownerId") {
@@ -187,8 +143,9 @@ export const updateData = async (id, body, entityType = DEFAULT_ENTITY) => {
 };
 
 export const deleteData = async (id, entityType = DEFAULT_ENTITY) => {
-  const validId = validateId(id);
-  const key = { PK: pkFor(entityType, validId), SK: skForMeta() };
+  const validId = parseOrFail(idSchema, id);
+  const entity = parseOrFail(entityTypeSchema, entityType);
+  const key = { PK: pkFor(entity, validId), SK: skForMeta() };
 
   const existing = await docClient.send(new GetCommand({ TableName: TABLE_NAME, Key: key }));
   if (!existing.Item) throw fail(404, "Not found");
