@@ -1,5 +1,5 @@
 import express from "express";
-import usersRouter from "./routes/users.routes.js";
+import userRouter from "./routes/user.routes.js";
 import { errorHandler, notFound } from "./middlewares/errorHandler.js";
 
 const app = express();
@@ -17,7 +17,7 @@ app.get("/health", (req, res) => {
   });
 });
 
-app.use("/users", usersRouter);
+app.use("/user", userRouter);
 
 app.use(notFound);
 app.use(errorHandler);
